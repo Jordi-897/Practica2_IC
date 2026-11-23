@@ -1,0 +1,19 @@
+#ifndef KNN2_SAMPLE_H
+#define KNN2_SAMPLE_H
+#include <vector>
+
+// Row-major image with owned, normalized floating-point pixels.
+struct Image {
+    int rows = 0;
+    int cols = 0;
+    std::vector<float> pixels;
+};
+struct TSample {
+    TSample(const char* pixels, int rows, int cols, int label);
+    // Construye una muestra a partir de una imagen ya redimensionada y
+    // normalizada (usado al reconstruir muestras recibidas por MPI).
+    TSample(Image image, int label);
+    Image image;
+    int label;
+};
+#endif

@@ -1,0 +1,58 @@
+# knn2_mpi: MNIST kNN paralelizado con MPI
+
+Versión MPI de knn2. Requiere un compilador C++17, CMake 3.15+ y una
+implementación de MPI (OpenMPI o MPICH). No se necesita OpenCV ni OpenMP.
+
+## Compilar y probar
+
+  cmake -S . -B build
+  cmake --build build
+  ctest --test-dir build --output-on-failure
+
+## Ejecutar
+
+Descarga MNIST con ./get_dataset.sh o coloca los archivos IDX sin comprimir
+en build/train y build/test. Luego, desde build:
+
+  mpirun -np 4 ./cv
+
+El número de procesos (-np) puede ajustarse al número de núcleos disponibles.
+
+## Dónde se ha paralelizado
+
+El coste dominante del programa es el cálculo de la distancia euclídea de cada
+muestra de test frente a todas las muestras de entrenamiento. Los puntos
+candidatos a paralelizar eran:
+
+1. KNN::classifyAndEvaluate (knn.cc)  -> **paralelizado**. El test se reparte
+   en bloques contiguos entre los procesos; cada uno clasifica su bloque y
+   luego se combinan los resultados con MPI_Allreduce (aciertos) y
+   MPI_Gatherv (etiquetas).
+2. CrossValidation::validate (crossValidation.cc) -> el bucle de folds es
+   independiente, pero como cada fold ya llama a classifyAndEvaluate (que está
+   paralelizado), el reparto de trabajo ocurre dentro de cada fold.
+3. fineTuning (main.cc) -> el bucle sobre k es independiente y también se
+   beneficia del reparto dentro de validate.
+4. KNN::classify (knn.cc) -> el cálculo de distancias a las muestras de
+   entrenamiento podría paralelizarse también (reduciendo vecinos), pero es un
+   nivel más fino y requiere más comunicación; se ha optado por el reparto a
+   nivel de muestras de test, que es más escalable y natural.
+5. mnist::loadMnist -> el preprocesado por imagen es independiente, pero es
+   I/O-bound; se carga en el proceso 0 y se difunde con mpi::broadcastSamples.
+
+## Comunicación MPI
+
+- Carga de datos: solo el proceso 0 lee de disco; train y test se difunden a
+  todos con mpi::broadcastSamples (MPI_Bcast). Todos los procesos deben tener
+  el mismo train (cada clasificación necesita todas las muestras de
+  entrenamiento) y el mismo test (para poder repartirlo de forma determinista).
+- Clasificación: MPI_Allreduce suma los aciertos locales; MPI_Gatherv recoge
+  las etiquetas en el proceso 0. La impresión de progreso/resultados se limita
+  al proceso 0 con mpi::isRoot().
+
+## Notas
+
+La semántica del clasificador, el voting y la búsqueda de k se mantienen
+idénticas a la versión secuencial, por lo que los resultados (mejor k y
+accuracy) deben coincidir con knn2. Las imágenes usan el mismo redimensionado
+bilineal a la mitad y normalización por imagen a [0,1].
